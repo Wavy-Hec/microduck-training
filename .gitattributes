@@ -1,0 +1,4 @@
+# Shell scripts must keep Unix line endings or bash on Ubuntu fails with "$'\r': command not found".
+*.sh text eol=lf
+*.md text eol=lf
+*.onnx binary

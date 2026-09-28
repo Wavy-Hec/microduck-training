@@ -1,0 +1,13 @@
+# Training output stays in ~/microduck_rl/logs; keep the heavy stuff out of this repo.
+*.pt
+logs/
+wandb/
+.venv/
+__pycache__/
+*.pyc
+events.out.tfevents.*
+
+# Editor / OS
+.vscode/
+.DS_Store
+Thumbs.db
