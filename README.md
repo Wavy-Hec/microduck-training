@@ -52,11 +52,11 @@ bash setup_microduck.sh smoke      # trains for a minute, to see that the card w
 bash setup_microduck.sh speed      # finds the number of ducks that trains fastest
 ```
 
-Then two runs that differ only in the task. Each one trains in the background and adds itself to the log when it is done.
+Then two runs that differ only in the task, one after the other. Each one trains in the background and adds itself to the log when it is done.
 
 ```bash
 bash setup_microduck.sh train walk          # Pollen's task
-bash setup_microduck.sh train slow-start    # mine
+bash setup_microduck.sh train slow-start    # mine, once the first is done
 ```
 
 And the start test for each. `runs` lists the folder names, and paths start in `~/microduck_rl`.
