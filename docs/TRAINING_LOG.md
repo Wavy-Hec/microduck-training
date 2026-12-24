@@ -1,25 +1,27 @@
 # Training log
 
-One row per run, on an RTX 5080.
+All runs are on my RTX 5080. `setup_microduck.sh` adds a row here when a run ends.
 
-- **s/iter:** printed in every iteration summary.
-- **Peak VRAM:** watch `nvidia-smi` in the first minutes.
-- **microduck_rl commit:** `git -C ~/microduck_rl rev-parse --short HEAD`.
+| Date | Run | Ducks | Iterations | Per iteration | Time | Speed error | Pollen's version | Notes |
+|---|---|---:|---|---:|---:|---:|---|---|
+<!-- runs -->
 
-| Date | Run name | microduck_rl commit | Envs | Iterations | s/iter | Peak VRAM | Wall clock | Best checkpoint | Result |
-|---|---|---|---:|---:|---:|---:|---|---|---|
-| | smoke | | 64 | 5 | | | | model_4.pt | |
-| | walk1 | | 4096 | 6000 | | | | | |
+The speed error is `error_vel_xy` at the last iteration. Above about 0.42 the duck has usually learned to stand or step in place.
 
-## Checkpoint review
+## How fast the card is
 
-For each checkpoint you compare, note what you saw in the browser viewer with a commanded speed (Controls → Commands → Twist):
+What `bash setup_microduck.sh speed` printed: not measured yet.
 
-| Run | Checkpoint | 0.1 m/s from standstill | 0.3 m/s | Turning | Falls? | Penalties all ≤ 0? | error_vel_xy |
-|---|---|---|---|---|---|---|---:|
-| walk1 | model_3750.pt | | | | | | |
-| walk1 | model_4500.pt | | | | | | |
-| walk1 | model_5250.pt | | | | | | |
-| walk1 | model_5999.pt | | | | | | |
+## Slow starts
 
-## Notes
+How many of 64 ducks start walking from a standstill, from `bash setup_microduck.sh starts <policy>`: not measured yet.
+
+| Told to walk at | Pollen's policy | walk1 | slow1 |
+|---:|---:|---:|---:|
+| 0.05 m/s | | | |
+| 0.10 m/s | | | |
+| 0.15 m/s | | | |
+| 0.20 m/s | | | |
+| 0.25 m/s | | | |
+| 0.30 m/s | | | |
+| 0.40 m/s | | | |

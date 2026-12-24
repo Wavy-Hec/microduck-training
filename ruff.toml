@@ -1,0 +1,7 @@
+line-length = 115
+
+[lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+
+[lint.isort]
+known-local-folder = ["task", "race"]

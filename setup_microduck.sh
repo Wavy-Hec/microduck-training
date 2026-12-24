@@ -1,26 +1,33 @@
 #!/usr/bin/env bash
-# Microduck training setup for Ubuntu 22.04 + NVIDIA RTX 5080.
+# Microduck training for Ubuntu 22.04 and an NVIDIA RTX 5080.
 # Wraps the official repo: https://github.com/pollen-robotics/microduck_rl
 #
 #   bash setup_microduck.sh check      read-only: OS, kernel, driver, Secure Boot, suspend, disk
 #   bash setup_microduck.sh install    git/curl/tmux, uv, clone, uv sync, GPU check, task list
 #   bash setup_microduck.sh smoke      64 envs x 5 iterations: proves the GPU pipeline works
-#   bash setup_microduck.sh train      full run in a tmux session named "duck"
+#   bash setup_microduck.sh speed      which number of ducks trains fastest on this card
+#   bash setup_microduck.sh train [walk|slow-start]    full run in a tmux session named "duck"
 #   bash setup_microduck.sh board      TensorBoard on the training logs
 #   bash setup_microduck.sh runs       list runs and their checkpoints
-#   bash setup_microduck.sh play   PATH/TO/model_XXXX.pt          browser viewer on :8080
-#   bash setup_microduck.sh resume logs/rsl_rl/velocity/<run_dir>  continue a stopped run
+#   bash setup_microduck.sh play   PATH/TO/model_XXXX.pt    browser viewer on :8080
+#   bash setup_microduck.sh starts PATH/TO/model_XXXX.pt    how many ducks start walking from rest
+#   bash setup_microduck.sh resume logs/rsl_rl/velocity/<run> [walk|slow-start]    train a run further
 #   bash setup_microduck.sh export PATH/TO/model_XXXX.pt [out.onnx]
+#   bash setup_microduck.sh log    logs/rsl_rl/velocity/<run>    add a run to docs/TRAINING_LOG.md
 #
-# Knobs (env vars): ENVS=4096 ITERS=6000 RUN_NAME=walk1 VIEWER=viser REPO_DIR=~/microduck_rl
+# Settings: ENVS=4096 ITERS=6000 RUN_NAME=walk1 VIEWER=viser REPO_DIR=~/microduck_rl
+#   REPO_REF=develop       Pollen's newest code instead of the version this was tested with
+#   EXTRA="--seed 2"       more options for Pollen's trainer
 set -euo pipefail
 
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_URL="https://github.com/pollen-robotics/microduck_rl"
 REPO_DIR="${REPO_DIR:-$HOME/microduck_rl}"
+REPO_REF="${REPO_REF:-5cb94ac}"  # 8 December 2026
 TASK="Mjlab-Velocity-Flat-MicroDuck"
+SLOW_START_TASK="Mjlab-SlowStart-Flat-MicroDuck"
 ENVS="${ENVS:-4096}"
 ITERS="${ITERS:-6000}"
-RUN_NAME="${RUN_NAME:-walk1}"
 MIN_DRIVER=580          # mjlab: "Linux + NVIDIA GPU (Turing or newer) with driver 580+"
 LOG_ROOT="logs/rsl_rl/velocity"
 
@@ -111,9 +118,11 @@ cmd_check() {
   say "Auto-suspend (a suspend mid-run kills training)"
   if command -v gsettings >/dev/null; then
     local t k
-    t=$(gsettings get org.gnome.settings-daemon.plugins.power sleep-inactive-ac-timeout 2>/dev/null || echo "?")
-    k=$(gsettings get org.gnome.settings-daemon.plugins.power sleep-inactive-ac-type 2>/dev/null || echo "?")
-    if [ "$t" = "0" ] || [ "$k" = "'nothing'" ]; then
+    t=$(gsettings get org.gnome.settings-daemon.plugins.power sleep-inactive-ac-timeout 2>/dev/null || true)
+    k=$(gsettings get org.gnome.settings-daemon.plugins.power sleep-inactive-ac-type 2>/dev/null || true)
+    if [ -z "$t" ]; then
+      warn "could not read the setting; make sure the PC does not suspend by itself"
+    elif [ "$t" = "0" ] || [ "$k" = "'nothing'" ]; then
       ok "auto-suspend on AC is off (timeout=$t, action=$k)"
     else
       warn "auto-suspend on AC is ON (timeout=${t}s, action=$k). Turn it off with:"
@@ -122,9 +131,15 @@ cmd_check() {
   fi
 
   say "Tools"
-  for c in git curl tmux; do command -v "$c" >/dev/null && ok "$c" || warn "$c missing (install step adds it)"; done
-  { command -v uv >/dev/null || [ -x "$HOME/.local/bin/uv" ]; } && ok "uv" || warn "uv missing (install step adds it)"
-  [ -d "$REPO_DIR/.git" ] && ok "repo at $REPO_DIR ($(git -C "$REPO_DIR" rev-parse --short HEAD))" || warn "repo not cloned yet"
+  local c
+  for c in git curl tmux uv; do
+    if command -v "$c" >/dev/null || [ -x "$HOME/.local/bin/$c" ]; then ok "$c"; else warn "$c missing (install step adds it)"; fi
+  done
+  if [ -d "$REPO_DIR/.git" ]; then
+    ok "repo at $REPO_DIR ($(git -C "$REPO_DIR" rev-parse --short HEAD))"
+  else
+    warn "repo not cloned yet"
+  fi
 
   echo
   [ "$problems" -eq 0 ] && echo "Ready for: bash $0 install" || echo "Fix the failures above first."
@@ -151,12 +166,14 @@ cmd_install() {
 
   say "microduck_rl"
   if [ -d "$REPO_DIR/.git" ]; then
-    git -C "$REPO_DIR" pull --ff-only
+    git -C "$REPO_DIR" fetch origin
   else
     git clone "$REPO_URL" "$REPO_DIR"
   fi
   cd "$REPO_DIR"
-  ok "$(git branch --show-current) @ $(git rev-parse --short HEAD)"
+  # a branch as it is on GitHub, or else a commit
+  git checkout --quiet --detach "$(git rev-parse --verify --quiet "origin/$REPO_REF" || echo "$REPO_REF")"
+  ok "version $(git log -1 --format='%h of %ad' --date=short)"
 
   say "uv sync (first run downloads ~4 GB; uv also fetches its own Python 3.12)"
   UV_HTTP_TIMEOUT=600 uv sync
@@ -180,28 +197,49 @@ PY
 cmd_smoke() {
   ensure_uv_on_path; in_repo
   say "Smoke test: 64 envs x 5 iterations"
-  uv run train "$TASK" --env.scene.num-envs 64 --agent.max_iterations 5 --agent.logger tensorboard
+  # shellcheck disable=SC2086  # EXTRA is a list of options
+  uv run train "$TASK" --env.scene.num-envs 64 --agent.max_iterations 5 --agent.logger tensorboard ${EXTRA:-}
   echo
-  ok "smoke test finished. Latest run: $(ls -td "$LOG_ROOT"/*/ 2>/dev/null | head -1)"
-  echo "Next: bash $0 train"
+  ok "smoke test finished"
+  echo "Next: bash $0 speed, or straight to: bash $0 train"
 }
 
-cmd_train() {
+cmd_speed() {
   ensure_uv_on_path; in_repo
+  say "Speed test"
+  uv run python "$HERE/tools/speed_test.py" "$@"
+}
+
+# start_run <walk|slow-start> <run name> [more options for the trainer]
+start_run() {
+  local kind="$1" name="$2" trainer run log
+  shift 2
+  case "$kind" in
+    walk)       trainer="uv run train $TASK" ;;
+    slow-start) trainer="uv run python $(printf %q "$HERE/slow_start/train.py") $SLOW_START_TASK" ;;
+    *) die "unknown kind of training: $kind (walk or slow-start)" ;;
+  esac
   command -v tmux >/dev/null || die "tmux missing. Run: bash $0 install"
   if tmux has-session -t duck 2>/dev/null; then
     die "a tmux session 'duck' already exists. Watch it with: tmux attach -t duck"
   fi
-  local run="uv run train $TASK --env.scene.num-envs $ENVS --agent.max_iterations $ITERS --agent.run-name $RUN_NAME --agent.logger tensorboard"
+  run="$trainer --env.scene.num-envs $ENVS --agent.max_iterations $ITERS --agent.run-name $name --agent.logger tensorboard $* ${EXTRA:-}"
+  log="uv run python $(printf %q "$HERE/tools/log_run.py") \"\$(ls -td $LOG_ROOT/*_$name | head -1)\""
   say "Starting in tmux session 'duck'"
   echo "  $run"
-  tmux new-session -d -s duck -c "$REPO_DIR" "$run; echo; echo 'Training exited. Press Enter to close.'; read -r"
+  tmux new-session -d -s duck -c "$REPO_DIR" "$run && $log; echo; echo 'Training exited. Press Enter to close.'; read -r"
   echo
-  echo "  Checkpoints:   model_0.pt, then every 250 iterations, last one model_$((ITERS - 1)).pt"
   echo "  Watch it:      tmux attach -t duck      (leave it running: Ctrl-b then d)"
   echo "  GPU load:      nvidia-smi dmon -o T"
   echo "  Curves:        bash $0 board"
-  echo "  Out of memory? Stop it (Ctrl-c inside tmux) and rerun with: ENVS=2048 bash $0 train"
+  echo "  Checkpoints:   every 250 iterations, and the last one"
+  echo "  Out of memory? Stop it (Ctrl-c inside tmux) and run it again with ENVS=2048 in front"
+}
+
+cmd_train() {
+  ensure_uv_on_path; in_repo
+  local kind="${1:-walk}"
+  start_run "$kind" "${RUN_NAME:-$([ "$kind" = walk ] && echo walk1 || echo slow1)}"
 }
 
 cmd_board() {
@@ -212,10 +250,12 @@ cmd_board() {
 
 cmd_runs() {
   in_repo
-  say "Runs in $REPO_DIR/$LOG_ROOT"
-  local d
-  for d in $(ls -td "$LOG_ROOT"/*/ 2>/dev/null); do
-    printf '  %s  %s\n' "$d" "$(ls "$d" 2>/dev/null | grep -E '^model_[0-9]+\.pt$' | sort -t_ -k2 -n | tail -4 | tr '\n' ' ')"
+  say "Runs in $REPO_DIR/$LOG_ROOT, oldest first"
+  local run
+  for run in "$LOG_ROOT"/*/; do
+    compgen -G "${run}model_*.pt" >/dev/null || continue
+    echo "  $run"
+    echo "      $(cd "$run" && printf '%s\n' model_*.pt | sort -t_ -k2 -n | tail -4 | paste -sd' ')"
   done
 }
 
@@ -231,17 +271,26 @@ cmd_play() {
   uv run play "$TASK" --checkpoint-file "$ck" --num-envs 1 --viewer "$viewer"
 }
 
+cmd_starts() {
+  ensure_uv_on_path; in_repo
+  [ -f "${1:-}" ] || die "usage: bash $0 starts PATH/TO/model_XXXX.pt   (or an .onnx; paths start in $REPO_DIR)"
+  uv run python "$HERE/slow_start/measure.py" "$@"
+}
+
 cmd_resume() {
   ensure_uv_on_path; in_repo
-  local dir="${1:-}"
-  [ -n "$dir" ] && [ -d "$dir" ] || die "usage: bash $0 resume logs/rsl_rl/velocity/<run_dir>   (ITERS = extra iterations)"
-  ls "$dir" | grep -qE '^model_[0-9]+\.pt$' || die "no model_*.pt checkpoints in $dir"
-  tmux has-session -t duck 2>/dev/null && die "tmux session 'duck' already exists: tmux attach -t duck"
-  local run="uv run train $TASK --env.scene.num-envs $ENVS --agent.resume True --agent.load-run $(basename "$dir") --agent.max_iterations $ITERS --agent.run-name ${RUN_NAME}_resume --agent.logger tensorboard"
-  say "Resuming in tmux session 'duck' (picks the highest model_*.pt in $(basename "$dir"))"
-  echo "  $run"
-  tmux new-session -d -s duck -c "$REPO_DIR" "$run; echo; echo 'Training exited. Press Enter to close.'; read -r"
-  echo "  Watch it: tmux attach -t duck"
+  local dir="${1:-}" kind="${2:-walk}"
+  [ -n "$dir" ] && [ -d "$dir" ] || die "usage: bash $0 resume logs/rsl_rl/velocity/<run> [walk|slow-start]   (ITERS = extra iterations)"
+  compgen -G "$dir/model_*.pt" >/dev/null || die "no model_*.pt checkpoints in $dir"
+  dir=$(basename "$dir")
+  # a run folder is <date>_<time>_<name>
+  start_run "$kind" "${RUN_NAME:-$(cut -d_ -f3- <<<"$dir")_$kind}" --agent.resume True --agent.load-run "$dir"
+}
+
+cmd_log() {
+  ensure_uv_on_path; in_repo
+  [ -d "${1:-}" ] || die "usage: bash $0 log logs/rsl_rl/velocity/<run>"
+  uv run python "$HERE/tools/log_run.py" "$1"
 }
 
 cmd_export() {
@@ -254,15 +303,8 @@ cmd_export() {
   ok "wrote $REPO_DIR/$out. Rehearse it with the keyboard: uv run scripts/infer_policy.py --walking $out"
 }
 
-case "${1:-}" in
-  check)   cmd_check ;;
-  install) cmd_install ;;
-  smoke)   cmd_smoke ;;
-  train)   cmd_train ;;
-  board)   cmd_board ;;
-  runs)    cmd_runs ;;
-  play)    shift; cmd_play "$@" ;;
-  resume)  shift; cmd_resume "$@" ;;
-  export)  shift; cmd_export "$@" ;;
-  *) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+command="${1:-}"
+case "$command" in
+  check|install|smoke|speed|train|board|runs|play|starts|resume|export|log) shift; "cmd_$command" "$@" ;;
+  *) awk 'NR > 1 { if (!/^#/) exit; sub(/^# ?/, ""); print }' "$0"; exit 1 ;;
 esac
