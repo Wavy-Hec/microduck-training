@@ -2,16 +2,19 @@
 
 Step-by-step: from a fresh Ubuntu 22.04 boot to a trained walking policy for Pollen Robotics' Microduck, running Pollen's official training repo ([pollen-robotics/microduck_rl](https://github.com/pollen-robotics/microduck_rl)) on an RTX 5080.
 
-Every step lists the commands, what success looks like, and the most likely fix. [`setup_microduck.sh`](../setup_microduck.sh) automates steps 1 to 8. This file explains what the script does and what to do when it stops.
+Every step lists the commands, what success looks like, and the most likely fix. [`setup_microduck.sh`](../setup_microduck.sh) does all of it for you, one word per step. This file explains what the script does and what to do when it stops.
 
 | | |
 |---|---|
 | Task | `Mjlab-Velocity-Flat-MicroDuck` |
 | Policy rate | 50 Hz |
-| Policy I/O | 61 observations → 14 joint targets |
+| Policy I/O | 65 observations → 15 joint targets |
+| Pollen's version | commit 5cb94ac, 8 December 2026 |
 | Parallel envs | 4096 |
 | Gait budget | 4000–6000 iterations |
 | Checkpoints | every 250 iterations |
+
+Older policies and guides say 61 observations and 14 joints. In December 2026 the mouth became the 15th joint, with its position, speed, last action and command as the four extra observations.
 
 ## Why Ubuntu, not Windows
 
@@ -102,14 +105,15 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 
 ## 4. Get the code and its dependencies
 
-This downloads about 4 GB.
+This downloads about 4 GB and takes 8 GB on disk.
 
-The clone checks out the repo's default branch, `develop`. `uv sync` installs exactly what the lockfile pins: mjlab 1.3.0, MuJoCo 3.10.0, MuJoCo Warp 3.8.1, Warp 1.12.0 and PyTorch 2.9.1 built for CUDA 12.8. Every compiled package in the lock has a Linux wheel that runs on 22.04, so nothing is built from source.
+The code is pinned to the version this repo was tested with. `REPO_REF=develop bash setup_microduck.sh install` takes the newest one instead. `uv sync` installs exactly what the lockfile pins: mjlab 1.3.0, MuJoCo 3.10.0, MuJoCo Warp 3.8.1, Warp 1.12.0 and PyTorch 2.9.1 built for CUDA 12.8. Every compiled package in the lock has a Linux wheel that runs on 22.04, so nothing is built from source.
 
 ```bash
 cd ~
 git clone https://github.com/pollen-robotics/microduck_rl
 cd microduck_rl
+git checkout 5cb94ac
 UV_HTTP_TIMEOUT=600 uv sync
 ```
 
@@ -145,7 +149,7 @@ uv run train Mjlab-Velocity-Flat-MicroDuck --env.scene.num-envs 64 --agent.max_i
 
 ## 7. Look at the duck (optional)
 
-A zero-action policy loads the robot and scene without any checkpoint, so you can confirm the viewer works before investing hours. The browser viewer is the safer choice: it runs on port 8080 and has sliders for commanding a walking speed, which you'll use in step 10.
+A zero-action policy loads the robot and scene without any checkpoint, so you can confirm the viewer works before investing hours. The browser viewer is the safer choice: it runs on port 8080 and has sliders for commanding a walking speed, which you'll use in step 11.
 
 ```bash
 uv run play Mjlab-Velocity-Flat-MicroDuck --agent zero --num-envs 1 --viewer viser
@@ -155,7 +159,21 @@ uv run play Mjlab-Velocity-Flat-MicroDuck --agent zero --num-envs 1 --viewer vis
 - **Expect:** the 25 cm duck standing limp on a flat floor, since its policy outputs zeros.
 - **If not:** for the desktop window instead, use `--viewer native`. On a Wayland session MuJoCo 3.10's window can come up borderless and only close with Ctrl+C (mujoco issue #1427). Either log in with "Ubuntu on Xorg" (gear icon on the login screen) or prefix the command with `PYGLFW_LIBRARY_VARIANT=x11`.
 
-## 8. Start the full training run
+## 8. Find the fastest number of ducks
+
+This takes a minute or two per number.
+
+```bash
+bash setup_microduck.sh speed                # 2048, 4096 and 8192 ducks
+bash setup_microduck.sh speed 3072 6144      # or your own
+```
+
+- **Expect:** a table with the time per iteration, the steps per second, the memory and how long 6000 iterations would take. More ducks give more experience per second until the card is full.
+- **If not:** a number that doesn't fit in memory is reported and the test ends there. Take the one before it.
+
+Put the winner in front of the training command, for example `ENVS=8192 bash setup_microduck.sh train`. Use the same number for every run you want to compare.
+
+## 9. Start the full training run
 
 Plan for one to four hours, or more.
 
@@ -175,9 +193,11 @@ uv run train Mjlab-Velocity-Flat-MicroDuck --env.scene.num-envs 4096 --agent.max
 - **Expect:** a new iteration summary every few seconds, including the time per iteration. Multiply that by 6000 to get your finish time. Checkpoints land every 250 iterations; the last one is `model_5999.pt`.
 - **If not:**
   - **CUDA out of memory:** the card also drives your desktop. Stop with Ctrl+C and rerun with `--env.scene.num-envs 2048`.
-  - **Continuing a stopped run:** add `--agent.resume True --agent.load-run <run folder name>`. Name the folder explicitly, because the default picks the last folder alphabetically, which may be a smoke test. On resume, `--agent.max_iterations` counts additional iterations. `bash setup_microduck.sh resume <run folder>` does this for you.
+  - **Continuing a stopped run:** add `--agent.resume True --agent.load-run <run folder name>`. Name the folder explicitly, because the default picks the last folder alphabetically, which may be a smoke test. On resume, `--agent.max_iterations` counts additional iterations. `bash setup_microduck.sh resume logs/rsl_rl/velocity/<run>` does this for you.
 
-## 9. Watch it learn
+The script adds the run to [TRAINING_LOG.md](TRAINING_LOG.md) when it ends. For a run you stopped early, `bash setup_microduck.sh log logs/rsl_rl/velocity/<run>` does it.
+
+## 10. Watch it learn
 
 Open a second terminal.
 
@@ -194,7 +214,7 @@ What healthy looks like, from the repo's own training notes and open issues:
 - [ ] The main velocity-tracking reward keeps rising, not only the total reward.
 - [ ] `Metrics/twist/error_vel_xy` drops below about 0.42–0.43. Runs that flatten out there have usually learned to stand or step in place (issue #46).
 
-## 10. Pick the best checkpoint
+## 11. Pick the best checkpoint
 
 The last checkpoint is often not the best: in one community run, iteration 4500 beat 5999. Play a few around the end, for example 3750, 4500, 5250 and 5999.
 
@@ -206,9 +226,34 @@ uv run play Mjlab-Velocity-Flat-MicroDuck --checkpoint-file logs/rsl_rl/velocity
 In the viewer at localhost:8080, open the Controls tab, then Commands, then Twist. Tick Enable and drag `lin_vel_x`. The override steers only the environment currently selected. Try a slow speed like 0.1 m/s and a normal one like 0.3 m/s.
 
 > [!NOTE]
-> **The playback pushes the duck around.** Play mode shoves it every 0.5–1 s, which can nudge a policy into stepping and hide that it can't start walking from standstill. Even Pollen's released walking policies can't start below about 0.22 m/s (issue #59). There's no command-line switch to turn the pushes off; it takes a one-line code change in the task config, so judge slow-speed starts with that in mind.
+> **The playback pushes the duck around.** Play mode shoves it every 0.5 to 1 s, which can nudge a policy into stepping and hide that it can't start by itself. The next step measures that without any shoves.
 
-## 11. Export to ONNX and drive it
+## 12. Measure slow starts
+
+This is the point of this repo: how many ducks start walking from a standstill, at each speed they are told to walk?
+
+```bash
+bash setup_microduck.sh starts logs/rsl_rl/velocity/<run>/model_4500.pt --film race.mp4
+```
+
+- **Expect:** a table with seven speeds, how many of 64 ducks started and fell at each, and a film of the race in `~/microduck_rl/race.mp4`.
+- **If not:** `--ducks 16` makes it lighter. An error while filming means MuJoCo can't draw without a window; put `MUJOCO_GL=egl` in front.
+
+Pollen's own policies work here too. Download the `.onnx` file from [their page on Hugging Face](https://huggingface.co/pollen-robotics/microduck-policies) and give its path instead.
+
+Then train the changed task and measure it the same way:
+
+```bash
+bash setup_microduck.sh train slow-start
+```
+
+For a quicker first look, continue the walking run instead of starting over. The comparison is less fair, because that duck has trained longer:
+
+```bash
+ITERS=1500 bash setup_microduck.sh resume logs/rsl_rl/velocity/<run> slow-start
+```
+
+## 13. Export to ONNX and drive it
 
 The robot runs ONNX, not PyTorch checkpoints. Only `scripts/export.py` bakes the observation normalizer into the file. A hand-converted checkpoint looks fine in the viewer but gets raw observations on the robot. The rehearsal script then runs your ONNX on the CPU with the modelled XL330 servos, and you steer it from the keyboard.
 
@@ -217,7 +262,7 @@ uv run scripts/export.py Mjlab-Velocity-Flat-MicroDuck --checkpoint-file "$PWD/l
 uv run scripts/infer_policy.py --walking walk.onnx     # steer with the arrow keys, typed in the terminal
 ```
 
-- **Expect:** `walk.onnx` in the repo folder, with 61 inputs and 14 joint targets. A MuJoCo window opens. Keys go to the terminal, not the 3D window: Up and Down change forward speed, and Left and Right turn or sidestep (the script prints which). It uses the same desktop window as `--viewer native`, so the Wayland note in step 7 applies.
+- **Expect:** `walk.onnx` in the repo folder, with 65 inputs and 15 joint targets. A MuJoCo window opens. Keys go to the terminal, not the 3D window: Up and Down change forward speed, and Left and Right turn or sidestep (the script prints which). It uses the same desktop window as `--viewer native`, so the Wayland note in step 7 applies.
 - **If not:** the run folder also holds an auto-saved `.onnx` from every checkpoint save. For anything headed to hardware, use the one from `export.py`. Loading onto a real Microduck (`uv run publish`, then `robotctl` on the robot) only matters once you have one. The first robots shipped in December 2026.
 
 ---
@@ -238,7 +283,7 @@ Whether 4096 environments fit in 16 GB is also unmeasured. A 12 GB RTX 4070 repo
 ## Traps worth knowing before you start
 
 - **Two different ducks.** Open Duck Mini (apirrone's Open_Duck_Playground) is a different, larger robot trained with JAX and MuJoCo Playground. Its guides don't apply here. The blog post that trains a Microduck with Stable-Baselines3 in minutes doesn't match the official repo either.
-- **Task names in the docs that don't exist.** `Mjlab-Kick-Flat-MicroDuck` and `Mjlab-PoliteBow-Flat-MicroDuck` appear in docs but aren't registered. The kick task is `Mjlab-BallKick-Flat-MicroDuck`. Trust `uv run list-envs`.
+- **A task name that doesn't exist.** `Mjlab-PoliteBow-Flat-MicroDuck` appears in Pollen's README but isn't registered. Trust `uv run list-envs`.
 - **Automatic updates mid-run.** If Ubuntu updates the NVIDIA packages while you train, new GPU programs (including `nvidia-smi`) fail with "Driver/library version mismatch" until you reboot. In the reported case the run already in progress kept going, so let it finish, then reboot.
 - **Don't upgrade the lockfile.** The servo-model package notes that mjlab 1.3 breaks with MuJoCo Warp 3.9.1 and later, so skip `uv lock --upgrade`.
 - **Clock jumps between OSes.** Windows keeps the hardware clock in local time and Ubuntu in UTC, so one of them shows the wrong time right after you switch until it syncs. Run folder names use Ubuntu's clock.
@@ -250,7 +295,7 @@ Pollen's browser simulator runs the official pretrained policies with MuJoCo com
 
 ## Sources
 
-- [pollen-robotics/microduck_rl](https://github.com/pollen-robotics/microduck_rl): README, repo notes, pyproject.toml, uv.lock and task config on `develop` (commit cb70b79)
+- [pollen-robotics/microduck_rl](https://github.com/pollen-robotics/microduck_rl): README, repo notes, pyproject.toml, uv.lock and task config (commit 5cb94ac)
 - [mujocolab/mjlab](https://github.com/mujocolab/mjlab): installation docs, and the v1.3.0 source of `train.py` and `play.py`
 - [NVIDIA 580 driver README](https://download.nvidia.com/XFree86/Linux-x86_64/580.178.04/README/kernel_open.html): open kernel modules required for Blackwell
 - [Ubuntu jammy packages](https://packages.ubuntu.com/jammy-updates/nvidia-driver-580-open): nvidia-driver-580-open and signed linux-modules-nvidia-580-open-*

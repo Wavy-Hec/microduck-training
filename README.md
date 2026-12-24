@@ -1,59 +1,81 @@
-# microduck-training
+# Teaching a robot duck to start slowly
 
-Training a walking policy for [Pollen Robotics' Microduck](https://github.com/pollen-robotics/microduck), a 25 cm biped, in MuJoCo Warp on my own GPU (RTX 5080, Ubuntu 22.04).
+![Seven Microducks on a start line, each told to walk at a different speed, from 0.05 to 0.40 m/s](docs/start-line.png)
 
-This repo doesn't contain the training code. It wraps Pollen's official training repo, [pollen-robotics/microduck_rl](https://github.com/pollen-robotics/microduck_rl) (mjlab + MuJoCo Warp + PPO), with a setup script, a step-by-step guide and a log for my runs.
+[Microduck](https://github.com/pollen-robotics/microduck) is a 25 cm robot from Pollen Robotics and Hugging Face. It learns to walk in simulation, with thousands of copies practicing at once on a graphics card.
 
-| File | What it is |
-|---|---|
-| [`setup_microduck.sh`](setup_microduck.sh) | Checks the machine, installs everything, runs the smoke test, then starts, resumes, plays and exports training runs |
-| [`docs/GUIDE.md`](docs/GUIDE.md) | The full guide: every step, what success looks like, and what to do when it fails |
-| [`docs/TRAINING_LOG.md`](docs/TRAINING_LOG.md) | Speed, VRAM and results for each run |
+It has trouble starting slowly. Standing still and told to walk at less than about 0.2 m/s, Pollen's September policies mostly just stood there ([issue #59](https://github.com/pollen-robotics/microduck_rl/issues/59)). In this repo I train the duck on my own PC, measure that problem, and try to fix it.
 
-## Quick start (on Ubuntu 22.04)
+**Status:** the training, the start test, the film and the log have been run from start to end with a few ducks on a CPU. The full training runs on my RTX 5080 come next, and their results go in the [training log](docs/TRAINING_LOG.md).
 
-### 1. Get this repo
+## Why a slow start is hard to learn
+
+The duck gets a reward for moving at the speed it is told. That reward forgives an error of about 0.3 m/s, so a slow command is hardly worth moving for:
+
+| Told to walk at | Share of the speed reward for standing still |
+|---:|---:|
+| 0.05 m/s | 98% |
+| 0.10 m/s | 90% |
+| 0.15 m/s | 80% |
+| 0.20 m/s | 67% |
+| 0.30 m/s | 41% |
+| 0.40 m/s | 20% |
+
+It also gets little practice: only about 4% of its commands are slow starts from a standstill.
+
+## What I changed
+
+[`slow_start/task.py`](slow_start/task.py) is Pollen's walking task with two additions. Everything else stays the same.
+
+1. **A reward for slow commands.** It pays for the share of the asked speed the duck reaches: nothing for standing still, all of it for the asked speed.
+2. **More practice.** Half of the ducks that were standing still are told to walk slowly next. That makes slow starts about 12% of all commands.
+
+Each one can be switched off, to see which of the two matters.
+
+## How I measure it
+
+[`slow_start/measure.py`](slow_start/measure.py) puts 64 ducks on the start line for each of seven speeds. They stand still for 2 seconds, are told to walk, and get 6 seconds. A duck has started if it does at least half of the asked speed in the last 3 seconds without falling. The ducks differ in weight, friction and sensor noise, as in training, but nobody pushes them.
+
+It also makes a film of the race, with the middle duck of each group.
+
+## Run it
+
+You need Ubuntu 22.04 and an NVIDIA card. The [guide](docs/GUIDE.md) explains every step, starting with the driver.
 
 ```bash
-sudo apt install git
 git clone https://github.com/Wavy-Hec/microduck-training.git ~/microduck-training
 cd ~/microduck-training
+
+bash setup_microduck.sh check      # looks at the system and changes nothing
+bash setup_microduck.sh install    # downloads Pollen's code and about 4 GB of packages
+bash setup_microduck.sh smoke      # trains for a minute, to see that the card works
+bash setup_microduck.sh speed      # finds the number of ducks that trains fastest
 ```
 
-### 2. Run the steps
+Then two runs that differ only in the task. Each one trains in the background and adds itself to the log when it is done.
 
 ```bash
-bash setup_microduck.sh check     # read-only: OS, NVIDIA driver, Secure Boot, auto-suspend
-bash setup_microduck.sh install   # git/curl/tmux, uv, clones microduck_rl to ~/microduck_rl, ~4 GB sync, GPU check
-bash setup_microduck.sh smoke     # 64 envs x 5 iterations: proves the GPU pipeline works
-bash setup_microduck.sh train     # 4096 envs x 6000 iterations inside tmux session "duck"
+bash setup_microduck.sh train walk          # Pollen's task
+bash setup_microduck.sh train slow-start    # mine
 ```
 
-If `check` reports no NVIDIA driver, it prints the exact install command for your kernel. The RTX 5080 needs the **open** driver (`nvidia-driver-580-open`). The plain `nvidia-driver-580` package doesn't work on this card. See [step 2 of the guide](docs/GUIDE.md#2-install-the-nvidia-open-driver).
-
-### 3. While it trains, and after
+And the start test for each. `runs` lists the folder names, and paths start in `~/microduck_rl`.
 
 ```bash
-tmux attach -t duck                               # watch the run (leave again: Ctrl-b, then d)
-bash setup_microduck.sh board                     # TensorBoard at http://localhost:6006
-bash setup_microduck.sh runs                      # list runs and their checkpoints
-bash setup_microduck.sh play   <path/to/model_XXXX.pt>        # browser viewer at http://localhost:8080
-bash setup_microduck.sh resume <logs/rsl_rl/velocity/<run>>   # continue a stopped run
-bash setup_microduck.sh export <path/to/model_XXXX.pt> walk.onnx
+bash setup_microduck.sh runs
+bash setup_microduck.sh starts logs/rsl_rl/velocity/<run>/model_5999.pt --film race.mp4
 ```
 
-Change the run size with environment variables, for example `ENVS=2048 ITERS=4000 RUN_NAME=walk2 bash setup_microduck.sh train`.
+## What is where
 
-## Layout on Ubuntu
+| File | What it does |
+|---|---|
+| [`setup_microduck.sh`](setup_microduck.sh) | Every step from an empty PC to a trained policy |
+| [`slow_start/task.py`](slow_start/task.py) | The changed task |
+| [`slow_start/measure.py`](slow_start/measure.py) | The start test |
+| [`slow_start/race.py`](slow_start/race.py) | The film of the start test |
+| [`tools/speed_test.py`](tools/speed_test.py) | Time and memory for different numbers of ducks |
+| [`tools/log_run.py`](tools/log_run.py) | Adds a finished run to the log |
+| [`docs/GUIDE.md`](docs/GUIDE.md) | What each step does and what to do when it fails |
 
-```
-~/microduck-training/       this repo: script, guide, log
-~/microduck_rl/             Pollen's training repo, cloned by `setup_microduck.sh install`
-    logs/rsl_rl/velocity/   one folder per run: model_*.pt checkpoints, TensorBoard events
-```
-
-Checkpoints (`*.pt`) stay out of git. To keep a policy, export it to ONNX and commit that file.
-
-## Why not train on Windows
-
-mjlab lists its training requirement as "Linux + NVIDIA GPU (Turing or newer) with driver 580+". On native Windows, microduck_rl's lockfile installs a CPU-only PyTorch and training crashes before the first iteration. The fix is still an unmerged pull request, [pollen-robotics/microduck_rl#49](https://github.com/pollen-robotics/microduck_rl/pull/49).
+The simulation, the walking task and the robot come from Pollen's [microduck_rl](https://github.com/pollen-robotics/microduck_rl), which `install` downloads separately. The robot in the picture is their 3D model, licensed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/), and so is the picture.
