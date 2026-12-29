@@ -189,7 +189,7 @@ print("  device:", torch.cuda.get_device_name(0), "| compute capability:", torch
 PY
 
   say "Registered MicroDuck tasks"
-  uv run list-envs --keyword MicroDuck || uv run list-envs
+  uv run list-envs --keyword MicroDuck || true  # its exit code is the number of tasks it found
   echo
   echo "Next: bash $0 smoke"
 }
