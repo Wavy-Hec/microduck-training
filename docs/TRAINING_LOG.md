@@ -35,3 +35,12 @@ How many of 64 ducks start walking from a standstill, and in brackets how fast t
 | 0.40 m/s | 25 (0.19) | 30 (0.20) | 29 (0.20) | 43 (0.21) |
 
 `alpha_walking` and `velstand` are Pollen's [published policies](https://huggingface.co/pollen-robotics/microduck-policies).
+
+## The stick
+
+| Date | Run | Ducks | Iterations | Time | Notes |
+|---|---|---:|---|---:|---|
+| 2026-12-30 | pick1 | 4096 | 0 to 3999 | 1.4 h | Pollen's task for the movement, `Mjlab-GroundPick-Flat-MicroDuck` |
+| 2026-12-30 | grab1 | 4096 | 0 to 3999 | 1.4 h | with a real stick, starts with the policy of pick1 |
+
+How many of 250 ducks still hold the stick at the end, from `grab/measure.py`: 250 with the stick in its usual place, 248 if it lies 5 mm off, 239 at 10 mm and 183 at 15 mm.

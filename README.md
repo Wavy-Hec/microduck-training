@@ -1,4 +1,4 @@
-# Teaching a robot duck to start slowly
+# Teaching a robot duck to start slowly, and to pick up a stick
 
 ![The start test twice, with five ducks on a start line. Above, after the normal training, the two slowest ducks stay where they are. Below, after mine, only the slowest one does](docs/race.webp)
 
@@ -9,6 +9,8 @@
 It has trouble starting slowly. Standing still and told to walk at less than about 0.2 m/s, Pollen's September policies mostly just stood there ([issue #59](https://github.com/pollen-robotics/microduck_rl/issues/59)). In this repo I train the duck on my own PC, measure that problem, and try to fix it.
 
 **Result:** told to walk at 0.10 m/s, 64 of 64 ducks now start. With the normal training it was 2 of 64.
+
+And because it has a beak, it also learns to [pick up a stick](#picking-up-a-stick).
 
 ## Why a slow start is hard to learn
 
@@ -64,6 +66,31 @@ What doesn't work yet:
 - **It doesn't keep to its speed.** Told 0.10 m/s it does 0.13, and told 0.40 it only does 0.21. The normal training and Pollen's policies are just as slow at 0.40.
 - **I trained each version once.** A second training would show how much of this is luck. I also haven't tested yet which of the two changes matters more.
 
+## Picking up a stick
+
+![The duck opens its beak, bends down to a stick on the floor, closes the beak around it and stands up with it](docs/grab.webp)
+
+The beak has its own motor, but Pollen's policies don't grab anything with it. They do have a training for the movement: bend down until the beak is just above the floor, and stand up again. [`grab/task.py`](grab/task.py) puts a real stick in front of the feet, 2 cm thick and 6 cm long. It weighs 5 to 20 g. The duck learned in two steps, about 1 hour 25 minutes each:
+
+1. **Only the movement,** with Pollen's own task.
+2. **The movement with the stick.** The beak opens on the way down and closes at the bottom. The duck earns points for having the beak at the stick, and then for how high the stick is.
+
+After that, 1,000 ducks got one try each. In 750 of the tries, the stick lay a bit off its usual place:
+
+| Stick off by | Still holds it at the end | Dropped it | Never lifted it | Fell over |
+|---:|---:|---:|---:|---:|
+| 0 mm | **250 of 250** | 0 | 0 | 0 |
+| 5 mm | 248 | 1 | 0 | 1 |
+| 10 mm | 239 | 0 | 11 | 0 |
+| 15 mm | 183 | 3 | 64 | 0 |
+
+What doesn't work yet:
+
+- **It doesn't see the stick.** It always bends down to the same place, so the stick has to lie there. That is why 15 mm are already hard. In training it was at most 7 mm off.
+- **The stick is easier than a real one.** Something this small spins so fast in the simulation that the physics breaks down. So it is as hard to turn as a longer stick.
+- **The beak's soft pads are plain boxes here,** with a 2 mm lip at the tip. Without the lip, the stick slides out.
+- **I trained it once,** so part of this can be luck.
+
 ## Run it
 
 You need Ubuntu 22.04 and an NVIDIA card. The [guide](docs/GUIDE.md) explains every step, starting with the driver.
@@ -92,6 +119,16 @@ bash setup_microduck.sh runs
 bash setup_microduck.sh starts logs/rsl_rl/velocity/<run>/model_5999.pt --film race.mp4
 ```
 
+The stick needs two trainings, one after the other. The second one starts with the policy of the first:
+
+```bash
+cd ~/microduck_rl
+uv run train Mjlab-GroundPick-Flat-MicroDuck --env.scene.num-envs 4096 --agent.max_iterations 4000 --agent.run-name pick
+START_FROM=$PWD/logs/rsl_rl/ground_pick/<run>/model_3999.pt uv run python ~/microduck-training/grab/train.py \
+    Mjlab-Grab-Flat-MicroDuck --env.scene.num-envs 4096 --agent.max_iterations 4000 --agent.run-name grab
+uv run python ~/microduck-training/grab/measure.py logs/rsl_rl/grab/<run>/model_3999.pt --film grab.webp
+```
+
 ## What is where
 
 | File | What it does |
@@ -101,6 +138,10 @@ bash setup_microduck.sh starts logs/rsl_rl/velocity/<run>/model_5999.pt --film r
 | [`slow_start/measure.py`](slow_start/measure.py) | The start test |
 | [`slow_start/race.py`](slow_start/race.py) | Draws the ducks on the start line |
 | [`slow_start/film.py`](slow_start/film.py) | The films on this page |
+| [`grab/task.py`](grab/task.py) | The stick, the beak's pads and the rewards for lifting |
+| [`grab/measure.py`](grab/measure.py) | How many ducks still hold the stick at the end |
+| [`grab/movie.py`](grab/movie.py) | The film of one duck with its stick |
+| [`grab/test_beak.py`](grab/test_beak.py), [`grab/test_task.py`](grab/test_task.py) | Can the beak hold the stick at all, and are the rewards right? |
 | [`tools/speed_test.py`](tools/speed_test.py) | Time and memory for different numbers of ducks |
 | [`tools/log_run.py`](tools/log_run.py) | Adds a finished run to the log |
 | [`docs/GUIDE.md`](docs/GUIDE.md) | What each step does and what to do when it fails |
