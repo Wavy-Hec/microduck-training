@@ -1,4 +1,4 @@
-"""Films the start test: one duck for each speed, side by side on a start line."""
+"""Draws ducks side by side on a start line, each in its own lane with a sign above it."""
 
 from pathlib import Path
 
@@ -15,15 +15,15 @@ LABELS = 5  # the group of the signs, so that the ducks' own markers stay hidden
 BACKGROUND = (0.027, 0.024, 0.047, 1)
 
 
-def lane(k, speeds):
-    """How far to the side of the track's middle the lane of duck k is, the slowest on the left."""
-    return (k - (len(speeds) - 1) / 2) * LANE_M
+def lane(k, signs, width):
+    """How far to the side of the track's middle the lane of duck k is, the first on the left."""
+    return (k - (len(signs) - 1) / 2) * width
 
 
-def make_track(speeds):
-    """A dark floor with a start line, a line every half meter, and a duck and a sign in each lane."""
+def make_floor(size, squares=False):
+    """A dark world with one light, for pictures of this size."""
     track = mujoco.MjSpec()
-    track.visual.global_.offwidth, track.visual.global_.offheight = SIZE
+    track.visual.global_.offwidth, track.visual.global_.offheight = size
     track.visual.global_.fovy = 21
     track.visual.quality.shadowsize = 4096
     track.visual.headlight.ambient = [0.32] * 3
@@ -38,7 +38,20 @@ def make_track(speeds):
         width=16,
         height=16,
     )
-    world.add_geom(type=mujoco.mjtGeom.mjGEOM_PLANE, size=[9, 9, 1], rgba=[0.075, 0.075, 0.105, 1])
+    floor = world.add_geom(type=mujoco.mjtGeom.mjGEOM_PLANE, size=[9, 9, 1], rgba=[0.075, 0.075, 0.105, 1])
+    if squares:  # to see how fast it walks
+        track.add_texture(
+            name="squares",
+            type=mujoco.mjtTexture.mjTEXTURE_2D,
+            builtin=mujoco.mjtBuiltin.mjBUILTIN_CHECKER,
+            rgb1=[0.075, 0.075, 0.105],
+            rgb2=[0.11, 0.11, 0.15],
+            width=256,
+            height=256,
+        )
+        squared = track.add_material(name="squares", texrepeat=[5, 5], texuniform=True)
+        squared.textures[mujoco.mjtTextureRole.mjTEXROLE_RGB] = "squares"
+        floor.material, floor.rgba = "squares", [1, 1, 1, 1]
     world.add_light(
         type=mujoco.mjtLightType.mjLIGHT_DIRECTIONAL,
         pos=[1, -1, 3],
@@ -47,19 +60,24 @@ def make_track(speeds):
         specular=[0.15] * 3,
         castshadow=True,
     )
+    return track
+
+
+def make_track(signs, width):
+    """The floor with a start line, a line every half meter, and a duck and a sign in each lane."""
+    track = make_floor(SIZE)
+    world = track.worldbody
     for k in range(round(TRACK_M / 0.5) + 1):
         color = [0.93, 0.62, 0.16, 1] if k == 0 else [0.2, 0.2, 0.27, 1]
         world.add_geom(
             type=mujoco.mjtGeom.mjGEOM_BOX,
             pos=[k * 0.5, 0, 0],
             rgba=color,
-            size=[0.004, len(speeds) * LANE_M / 2, 0.0006],
+            size=[0.004, len(signs) * width / 2, 0.0006],
         )
-    for k, speed in enumerate(speeds):
+    for k, sign in enumerate(signs):
         track.attach(mujoco.MjSpec.from_file(str(DUCK)), prefix=f"{k}/", frame=world.add_frame())
-        world.add_site(
-            name=f"{speed:.2f} m/s", group=LABELS, pos=[0, lane(k, speeds) - 0.08, 0.37], size=[1e-4] * 3
-        )
+        world.add_site(name=sign, group=LABELS, pos=[0, lane(k, signs, width) - 0.08, 0.37], size=[1e-4] * 3)
     return track.compile()
 
 
@@ -70,11 +88,11 @@ def turned(quat, angle):
     return out
 
 
-def film(path, speeds, poses, start, fps):
-    """Writes a video. poses[frame][duck] is a duck's qpos, and at frame `start` it is told to walk."""
-    model = make_track(speeds)
+def draw(signs, poses, start, width=LANE_M):
+    """The pictures of a film. poses[frame][duck] is a duck's qpos, and at frame `start` it is told to walk."""
+    model = make_track(signs, width)
     data = mujoco.MjData(model)
-    size = model.nq // len(speeds)
+    size = model.nq // len(signs)
 
     w, x, y, z = poses[start, :, 3:7].T
     heading = np.arctan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
@@ -91,14 +109,19 @@ def film(path, speeds, poses, start, fps):
 
     frames = []
     for pose, (dx, dy) in zip(poses, from_start.transpose(0, 2, 1), strict=False):
-        for k in range(len(speeds)):
+        for k in range(len(signs)):
             qpos = data.qpos[k * size : (k + 1) * size]
             qpos[:] = pose[k]
             # every duck starts on the line in its lane and faces down the track
             qpos[0] = cos[k] * dx[k] + sin[k] * dy[k]
-            qpos[1] = cos[k] * dy[k] - sin[k] * dx[k] + lane(k, speeds)
+            qpos[1] = cos[k] * dy[k] - sin[k] * dx[k] + lane(k, signs, width)
             qpos[3:7] = turned(pose[k, 3:7], -heading[k])
         mujoco.mj_forward(model, data)
         renderer.update_scene(data, camera, options)
         frames.append(renderer.render())
-    iio.imwrite(path, frames, fps=fps)
+    renderer.close()
+    return np.stack(frames)
+
+
+def film(path, signs, poses, start, fps):
+    iio.imwrite(path, draw(signs, poses, start), fps=fps)

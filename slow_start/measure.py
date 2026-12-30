@@ -26,6 +26,7 @@ from mjlab.tasks.registry import load_env_cfg, load_rl_cfg, load_runner_cls
 
 TASK = "Mjlab-Velocity-Flat-MicroDuck"
 SPEEDS = [0.05, 0.10, 0.15, 0.20, 0.25, 0.30, 0.40]  # m/s, training goes up to 0.4
+SIGNS = [f"{speed:.2f} m/s" for speed in SPEEDS]
 STAND_S, WALK_S, JUDGED_S = 2.0, 6.0, 3.0
 FILMED_S = 4.0  # after the word, the fastest duck is off the track by then
 FALLEN_DEG = 60
@@ -91,15 +92,16 @@ def measure(env, policy, asked):
     return speed, fell, np.stack(poses)
 
 
-def film_race(path, env, poses, speed, ducks):
-    """Shows the middle duck of each group, from a second before the word until a few seconds after."""
-    from race import film
+def middle_ducks(env, poses, speed, ducks):
+    """The middle duck of each group, from a second before the word until a few seconds after.
 
+    Returns its poses, the frame of the word, and the frames per second.
+    """
     middle = [g * ducks + int(v.argsort()[ducks // 2]) for g, v in enumerate(speed.split(ducks))]
     frames = round(0.5 / env.step_dt)  # a second of video, as every other step is shown
     told = round(STAND_S / env.step_dt)
     shown = poses[told - 2 * frames : told + round(FILMED_S * 2 * frames) : 2]
-    film(path, SPEEDS, shown[:, middle], start=frames, fps=frames)
+    return shown[:, middle], frames, frames
 
 
 def main():
@@ -130,7 +132,9 @@ def main():
         numbers = {"policy": str(args.policy), "ducks": args.ducks, "rows": rows}
         args.save.write_text(json.dumps(numbers, indent=2) + "\n")
     if args.film:
-        film_race(args.film, env, poses, speed, args.ducks)
+        from race import film
+
+        film(args.film, SIGNS, *middle_ducks(env, poses, speed, args.ducks))
         print(f"\nfilmed to {args.film}")
 
 
